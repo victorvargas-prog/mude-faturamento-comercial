@@ -628,13 +628,21 @@ const EXECUTIVOS = [
   {nome:'Haydée', slug:'haydee'},
   {nome:'Janaina', slug:'janaina'},
 ];
-// Quem aparece nos totais da empresa mas NÃO tem página própria nem linha no
-// ranking (de propósito ficam fora de EXECUTIVOS): slug -> nome de exibição.
-const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'carol-bianchi':'Carol Bianchi' };
+// Quem aparece nos totais da empresa mas NÃO tem página própria (de propósito ficam fora
+// de EXECUTIVOS, que é a lista de páginas/menu/login): slug -> nome de exibição.
+const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'carol-bianchi':'Carol Bianchi', 'marcelo':'Marcelo Pereira', 'sandro-marcelo':'Sandro + Marcelo' };
+// Quem não tem página, mas APARECE no ranking, no ticket médio e no filtro de executivo do pipeline.
+const EXEC_SEM_PAGINA_NO_RANKING = [ {nome:'Carol Bianchi', slug:'carol-bianchi'} ];
+const EXECUTIVOS_RANKING = EXECUTIVOS.concat(EXEC_SEM_PAGINA_NO_RANKING);
+// Só no filtro de executivo do pipeline (não entram no ranking nem no ticket médio):
+const EXEC_SO_NO_FILTRO = [ {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sandro', slug:'sandro'}, {nome:'Sem executivo (Sandro + Marcelo)', slug:'sandro-marcelo'} ];
+// Linhas com a coluna EXECUTIVO em branco ficam com este responsável (Sandro + Marcelo, juntos).
+const EXEC_PADRAO = 'sandro-marcelo';
 const EXEC_NORM = {
   'DEBORA':'debora', 'DÉBORA':'debora',
   'DUANE':'duane',
   'CAROL':'carol-bianchi', 'CAROL BIANCHI':'carol-bianchi', 'CAROL BIANCHIBIANCHI':'carol-bianchi',
+  'MARCELO':'marcelo', 'MARCELO PEREIRA':'marcelo',
   'FABIO':'fabio', 'FÁBIO':'fabio',
   'EDISON':'edison',
   'HAYDEE':'haydee', 'HAYDÉE':'haydee',
@@ -677,14 +685,22 @@ function normAgencia(v){
   return s.length ? s : 'Direto';
 }
 function parseValorFlexivel(v){
-  // aceita número puro (célula formatada como moeda) OU texto tipo
-  // "R$ 50.000,00" / "R$50000" (quando alguém digita o R$ junto, o
-  // Sheets guarda como texto e Number() normal falha silenciosamente).
+  // Mesma regra do script da planilha. Aceita número puro ou texto:
+  //   1.234.567,89 | 50.000 -> ponto de milhar (3 dígitos depois do ponto)
+  //   1,234,567.89          -> padrão americano
+  //   17000,50              -> vírgula decimal
+  //   17000.0 | 17000.55    -> ponto decimal (1 ou 2 casas) ou inteiro
+  // "R$" e espaços são ignorados. O que não der para interpretar vale 0.
   if(v===null || v===undefined || v==='') return 0;
   if(typeof v === 'number') return v;
-  let s = String(v).trim().replace(/R\$\s?/gi,'').replace(/\s/g,'');
-  if(s.includes(',')) s = s.replace(/\./g,'').replace(',', '.'); // formato BR: 1.234,56 -> 1234.56
-  const n = Number(s);
+  let t = String(v).replace(/R\$/gi,'').replace(/[\s\u00A0]/g,'');
+  if(t==='') return 0;
+  if(/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g,'').replace(',','.');
+  else if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g,'');
+  else if(/^-?\d+,\d+$/.test(t)) t = t.replace(',','.');
+  else if(/^-?\d+(\.\d+)?$/.test(t)) { /* ponto decimal ou inteiro */ }
+  else return 0;
+  const n = Number(t);
   return isNaN(n) ? 0 : n;
 }
 
@@ -735,20 +751,57 @@ let ANOS_DISPONIVEIS = [];      // anos que existem na planilha (mais novo prime
 
 const DATA_STATE = { loading:true, error:null, loaded:false };
 
+function semAcento(t){ return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
+// Formato: tira espaços "invisíveis" (inclusive o não separável, que o Sheets mistura quando se
+// copia/cola), padroniza o espaçamento do "+" e deixa em maiúsculas — assim
+// "DIGITAL + ESTÁTICO", "DIGITAL+ ESTÁTICO" e "digital +estático" viram a mesma coisa.
+function normFormato(v){
+  return (v||'').toString()
+    .replace(/[\u200B-\u200D\uFEFF]/g,'')           // espaços de largura zero
+    .replace(/[\uFF0B\uFE62]/g,'+')                  // "+" de largura total
+    .replace(/\s*\+\s*/g,' + ')
+    .replace(/\s+/g,' ')
+    .trim().toUpperCase();
+}
+
+// Une grafias do mesmo nome que só diferem por maiúsculas/minúsculas, acento ou espaços
+// (ex.: "Ambev", "AMBEV" e "ambev "). Na tela fica a grafia mais usada na planilha; se houver
+// empate, a que não está toda em maiúsculas. rotuloFixo força o nome exibido de certas chaves.
+function limparTexto(t){ return String(t||'').replace(/[\u200B-\u200D\uFEFF]/g,'').replace(/\s+/g,' ').trim(); }
+function unificarGrafias(registros, campo, rotuloFixo){
+  const contagem = {};
+  registros.forEach(r=>{
+    const bruto = limparTexto(r[campo]); if(!bruto) return;
+    const k = semAcento(bruto).toUpperCase();
+    if(!contagem[k]) contagem[k] = {};
+    contagem[k][bruto] = (contagem[k][bruto]||0) + 1;
+  });
+  const rotulo = {};
+  Object.keys(contagem).forEach(k=>{
+    if(rotuloFixo && rotuloFixo[k]){ rotulo[k] = rotuloFixo[k]; return; }
+    const c = contagem[k];
+    rotulo[k] = Object.keys(c).sort((a,b)=> (c[b]-c[a]) || ((b!==b.toUpperCase())-(a!==a.toUpperCase())))[0];
+  });
+  registros.forEach(r=>{ const bruto = limparTexto(r[campo]); if(bruto) r[campo] = rotulo[semAcento(bruto).toUpperCase()]; });
+  return rotulo;
+}
+
 function parseDadosTable(table){
   const anoContagem = {};
   (table.rows||[]).forEach(row=>{
     if(!row || !row.c) return;
     const ano = cellVal(row,0);
     const mes = normMes(cellVal(row,1));
-    const exec = normExec(cellVal(row,2));
+    const execBruto = cellVal(row,2);
+    let exec = normExec(execBruto);
+    if(!exec && String(execBruto===null||execBruto===undefined?'':execBruto).trim()==='') exec = EXEC_PADRAO;   // sem executivo -> Sandro + Marcelo
     const cliente = (cellVal(row,3)||'').toString().trim();
     const agencia = normAgencia(cellVal(row,4));
     const broker = (cellVal(row,5)||'').toString().trim();
     const valor = parseValorFlexivel(cellVal(row,6));
     const fase = (cellVal(row,7)||'').toString().trim().toUpperCase();
     const pracaInfo = normPraca(cellVal(row,8));
-    const formato = (cellVal(row,9)||'').toString().trim();
+    const formato = normFormato(cellVal(row,9));
     const nomeOportunidade = (cellVal(row,10)||'').toString().trim();
     const observacoes = (cellVal(row,11)||'').toString().trim();
 
@@ -779,7 +832,7 @@ function parseDadosTable(table){
       pipeline.push({
         id:idCounter++, exec, ano, mes, trimestre,
         praca:pracaInfo.codigo, agencia, formato, broker,
-        anunciante: cliente || nomeOportunidade || '—',
+        cliente, anunciante: cliente || nomeOportunidade || '—',
         nomeOportunidade, observacoes,
         estagio,
         valor,
@@ -787,6 +840,24 @@ function parseDadosTable(table){
     }
     // outras fases eventuais na planilha são ignoradas silenciosamente
   });
+  // une grafias do mesmo formato que só diferem pelo acento (ex.: ESTATICO e ESTÁTICO),
+  // mantendo na tela a versão com acento quando ela existir
+  const rotulos = {};
+  faturamento.concat(pipeline).forEach(r=>{
+    if(!r.formato) return;
+    const k = semAcento(r.formato);
+    if(!rotulos[k] || (r.formato!==k && rotulos[k]===k)) rotulos[k] = r.formato;
+  });
+  faturamento.concat(pipeline).forEach(r=>{ if(r.formato) r.formato = rotulos[semAcento(r.formato)]; });
+  FORMATOS_ENCONTRADOS = new Set(Object.keys(rotulos).map(k=>rotulos[k]));
+
+  // clientes e agências: mesma empresa escrita de formas diferentes vira uma só
+  const todos = faturamento.concat(pipeline);
+  unificarGrafias(todos, 'cliente');
+  pipeline.forEach(r=>{ r.anunciante = r.cliente || r.nomeOportunidade || '—'; });
+  const rotAgencias = unificarGrafias(todos, 'agencia', { 'DIRETO':'Direto' });   // "direto"/"DIRETO" = Direto
+  AGENCIAS_ENCONTRADAS = new Set(Object.keys(rotAgencias).map(k=>rotAgencias[k]));
+
   const anos = Object.keys(anoContagem).map(Number);
   if(anos.length){
     // Prioriza o ano corrente real (hoje), se ele tiver algum lançamento —
@@ -1053,7 +1124,7 @@ document.getElementById('pipeline-valor-min').addEventListener('input', render);
 document.getElementById('pipeline-valor-max').addEventListener('input', render);
 (function populatePipelineExecFilter(){
   const sel = document.getElementById('pipeline-exec-filter');
-  EXECUTIVOS.forEach(e=>{
+  EXECUTIVOS_RANKING.concat(EXEC_SO_NO_FILTRO).forEach(e=>{
     const o = document.createElement('option');
     o.value = e.slug; o.textContent = e.nome;
     sel.appendChild(o);
@@ -1397,7 +1468,9 @@ function computeFunilCombinado(stats, sortMode){
 function applyPipelineFilters(rows, showExecutivo){
   const execFilterSel = document.getElementById('pipeline-exec-filter');
   if(showExecutivo && execFilterSel.value!=='todos'){
-    rows = rows.filter(p=>p.exec===execFilterSel.value);
+    const v = execFilterSel.value;
+    // as linhas "sem executivo" são do Sandro + Marcelo: aparecem ao filtrar por qualquer um dos dois
+    rows = rows.filter(p=>p.exec===v || (p.exec==='sandro-marcelo' && (v==='sandro' || v==='marcelo')));
   }
   const estagioFiltro = document.getElementById('pipeline-estagio-filter').value;
   if(estagioFiltro!=='todos') rows = rows.filter(p=>p.estagio===estagioFiltro);
@@ -1496,7 +1569,7 @@ function rotuloMeses(ms){
 
 function renderOverviewExtras(f){
   const container = document.getElementById('overview-extras');
-  const rankings = EXECUTIVOS.map(e=>{
+  const rankings = EXECUTIVOS_RANKING.map(e=>{
     const s = computeStats(e.slug, f);
     return {exec:e, ...s};
   }).sort((a,b)=>b.liquido-a.liquido);
@@ -1581,7 +1654,7 @@ function renderFinanceExtras(f){
   const container = document.getElementById('overview-extras');
   const fat = filterFaturamento(null, f);
   const liquidoTotal = fat.reduce((s,r)=>s+r.valor_liquido,0);
-  const rankings = EXECUTIVOS.map(e=>({exec:e, ...computeStats(e.slug, f)}));
+  const rankings = EXECUTIVOS_RANKING.map(e=>({exec:e, ...computeStats(e.slug, f)}));
 
   // Direto vs. Agência — relevante para cobrança: agência fatura diferente de cliente direto.
   let diretoTotal = 0, agenciaTotal = 0;
