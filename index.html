@@ -2,6 +2,7 @@
 <html lang="pt-BR" data-theme="dark">
 <head>
 <meta charset="UTF-8">
+<script>try{var t=localStorage.getItem('mude_tema'); if(t==='light'||t==='dark') document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Mude · Faturamento Comercial</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -961,13 +962,15 @@ async function loadRealData(opts){
     updateLoadingUI();
     if(redesenhar){
       populateFilterOptions();
+      if(filtrosParaRestaurar && DATA_STATE.loaded){ aplicarFiltrosSalvos(filtrosParaRestaurar); filtrosParaRestaurar = null; }
       if(currentUser) render();
+      if(scrollParaRestaurar!==null && DATA_STATE.loaded && currentUser){ window.scrollTo(0, scrollParaRestaurar); scrollParaRestaurar = null; }
     }
     if(!pollTimer){
       // sincronização silenciosa em segundo plano: qualquer edição na planilha aparece no dashboard
       // sem recarregar a página nem clicar em nada. Com a aba escondida não consulta; ao voltar, atualiza na hora.
-      pollTimer = setInterval(()=>{ if(!document.hidden) loadRealData({silent:true}); }, POLL_MS);
-      document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) loadRealData({silent:true}); });
+      pollTimer = setInterval(()=>{ if(!document.hidden){ loadRealData({silent:true}); verificarNovaVersao(); } }, POLL_MS);
+      document.addEventListener('visibilitychange', ()=>{ if(!document.hidden){ loadRealData({silent:true}); verificarNovaVersao(); } });
     }
   }
 }
@@ -1880,6 +1883,7 @@ document.getElementById('login-form').addEventListener('submit', function(e){
 document.getElementById('btn-logout').addEventListener('click', function(){
   definirSenhaVisivel(false);
   currentUser = null;
+  try{ sessionStorage.removeItem('mude_sessao'); }catch(e){}   // sair = esquecer a sessão
   appShell.classList.add('app-hidden');
   loginOverlay.classList.remove('app-hidden');
   loginPass.value = '';
@@ -2004,6 +2008,7 @@ document.getElementById('btn-theme').addEventListener('click', ()=>{
   const html = document.documentElement;
   const next = html.getAttribute('data-theme')==='dark' ? 'light' : 'dark';
   html.setAttribute('data-theme', next);
+  try{ localStorage.setItem('mude_tema', next); }catch(e){}
 });
 document.getElementById('btn-menu').addEventListener('click', ()=>{
   document.getElementById('sidebar').classList.toggle('open');
@@ -2019,6 +2024,85 @@ window.addEventListener('hashchange', ()=>{
 });
 window.addEventListener('hashchange', render);
 populatePeriodoValor();
+
+/* ===== Sessão e atualização automática do site =====
+   Quando uma versão nova do index.html é publicada, o site percebe sozinho (confere a cada 10 s),
+   recarrega e volta exatamente para onde a pessoa estava: mesmo usuário (sem pedir senha), mesma
+   página, mesmos filtros e mesma rolagem. Os dados da planilha continuam atualizando sem recarregar. */
+const CHAVE_SESSAO = 'mude_sessao';
+let filtrosParaRestaurar = null;
+let scrollParaRestaurar = null;
+const idsPipeline = { sort:'pipeline-sort', estagio:'pipeline-estagio-filter', canal:'pipeline-canal-filter', exec:'pipeline-exec-filter', anunciante:'pipeline-anunciante-filter', min:'pipeline-valor-min', max:'pipeline-valor-max' };
+
+function salvarSessao(){
+  try{
+    if(!currentUser){ sessionStorage.removeItem(CHAVE_SESSAO); return; }
+    const pipe = {}; Object.keys(idsPipeline).forEach(k=>{ pipe[k] = document.getElementById(idsPipeline[k]).value; });
+    sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify({
+      user: currentUser.nome, hash: location.hash, quando: Date.now(), scroll: window.scrollY || 0,
+      filtros: { tipo:selTipo.value, ano:selAno.value, valor:selValor.value, praca:selPraca.value, agencia:selAgencia.value, pipe }
+    }));
+  }catch(e){ /* navegador sem sessionStorage: segue sem lembrar */ }
+}
+function definirSeExiste(sel, valor){
+  if(valor===undefined || valor===null) return;
+  if(Array.from(sel.options).some(o=>o.value===String(valor))) sel.value = String(valor);
+}
+function aplicarFiltrosSalvos(f){
+  definirSeExiste(selTipo, f.tipo); populatePeriodoValor();
+  definirSeExiste(selAno, f.ano); definirSeExiste(selValor, f.valor);
+  definirSeExiste(selPraca, f.praca); definirSeExiste(selAgencia, f.agencia);
+  const P = f.pipe || {};
+  ['sort','estagio','canal','exec'].forEach(k=>definirSeExiste(document.getElementById(idsPipeline[k]), P[k]));
+  ['anunciante','min','max'].forEach(k=>{ if(P[k]!==undefined && P[k]!==null) document.getElementById(idsPipeline[k]).value = P[k]; });
+}
+(function restaurarSessao(){
+  try{
+    const bruto = sessionStorage.getItem(CHAVE_SESSAO); if(!bruto) return;
+    const sv = JSON.parse(bruto);
+    if(!sv || (Date.now() - sv.quando) > 12*3600*1000) return;           // sessão antiga: pede login de novo
+    const user = USERS.find(u=>u.nome===sv.user); if(!user) return;
+    filtrosParaRestaurar = sv.filtros || null;
+    scrollParaRestaurar = (typeof sv.scroll==='number') ? sv.scroll : null;
+    if(sv.hash) location.hash = sv.hash;
+    login(user);
+  }catch(e){ /* sessão inválida: segue para a tela de login */ }
+})();
+window.addEventListener('pagehide', salvarSessao);
+window.addEventListener('beforeunload', salvarSessao);
+
+let verificandoVersao = false;
+let versaoEmUso = null;   // impressão digital do index.html que está rodando (lida do servidor ao abrir)
+function recarregarPagina(){ if(typeof window.__aoRecarregar==='function') window.__aoRecarregar(); else location.reload(); }
+async function lerVersaoDoServidor(){
+  // 'no-cache' = sempre confere com o servidor (se nada mudou, ele responde 304 e quase nada trafega)
+  const res = await fetch(location.href.split('#')[0], { cache:'no-cache' });
+  if(!res.ok) return null;
+  const t = await res.text(); let h = 5381;
+  for(let i=0;i<t.length;i++){ h = (((h<<5)+h) + t.charCodeAt(i)) | 0; }
+  return t.length + ':' + h;
+}
+async function verificarNovaVersao(){
+  if(verificandoVersao || location.protocol==='file:') return;
+  verificandoVersao = true;
+  try{
+    const atual = await lerVersaoDoServidor();
+    if(!atual) return;
+    if(versaoEmUso===null){ versaoEmUso = atual; return; }   // primeira leitura: define a versão em uso
+    if(atual===versaoEmUso) return;                          // nada novo
+    // trava anti-laço: no máximo 1 recarga automática por minuto
+    try{
+      const ult = Number(sessionStorage.getItem('mude_ultima_recarga') || 0);
+      if(Date.now() - ult < 60000) return;
+      sessionStorage.setItem('mude_ultima_recarga', String(Date.now()));
+    }catch(e){}
+    salvarSessao();
+    recarregarPagina();
+  }catch(e){ /* sem rede agora: tenta de novo no próximo ciclo */ }
+  finally{ verificandoVersao = false; }
+}
+verificarNovaVersao();   // já na abertura, para fixar qual versão está rodando
+
 loadRealData();
 /* nada é renderizado até o login — ver login()/render() */
 
