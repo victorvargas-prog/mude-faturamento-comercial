@@ -635,6 +635,9 @@ const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'carol-bianchi':
 const EXEC_SEM_PAGINA_NO_RANKING = [ {nome:'Carol Bianchi', slug:'carol-bianchi'} ];
 const EXECUTIVOS_RANKING = EXECUTIVOS.concat(EXEC_SEM_PAGINA_NO_RANKING);
 // Só no filtro de executivo do pipeline (não entram no ranking nem no ticket médio):
+// Entram no RANKING (tabela da visão geral), mas sem página e sem meta: aparecem só quando têm
+// dados no período. "Sandro + Marcelo" = linhas da planilha sem executivo.
+const EXEC_RANKING_SEM_META = [ {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sandro + Marcelo', slug:'sandro-marcelo'} ];
 const EXEC_SO_NO_FILTRO = [ {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sandro', slug:'sandro'}, {nome:'Sem executivo (Sandro + Marcelo)', slug:'sandro-marcelo'} ];
 // Linhas com a coluna EXECUTIVO em branco ficam com este responsável (Sandro + Marcelo, juntos).
 const EXEC_PADRAO = 'sandro-marcelo';
@@ -1574,6 +1577,13 @@ function renderOverviewExtras(f){
     return {exec:e, ...s};
   }).sort((a,b)=>b.liquido-a.liquido);
 
+  // Linhas do ranking: os executivos + quem não tem meta (Marcelo, Sandro + Marcelo), este só se tiver dados no período.
+  const linhasRanking = rankings
+    .concat(EXEC_RANKING_SEM_META
+      .map(e=>({exec:e, semMeta:true, ...computeStats(e.slug, f)}))
+      .filter(r=>r.fat.length + r.pipe.length > 0))
+    .sort((a,b)=>b.liquido-a.liquido);
+
   // Meta Geral = SOMA das metas de TODOS os executivos no período (aba Meta),
   // comparada com o realizado da empresa toda no mesmo período (inclui quem não
   // tem página própria, como Babila e Sandro). Em "Todo o período"/"Ano" a meta
@@ -1619,14 +1629,14 @@ function renderOverviewExtras(f){
         <table>
           <thead><tr><th></th><th>Executivo</th><th class="num">Faturado</th><th class="num">Meta</th><th class="num">% Meta</th><th class="num">Quente</th></tr></thead>
           <tbody>
-            ${rankings.map((r,i)=>{
+            ${linhasRanking.map((r,i)=>{
               const st = statusColor(r.pctMeta);
               return `<tr>
                 <td class="rank-num">${i===0?'<span class="trophy">🏆</span>':(i+1)}</td>
                 <td class="cell-name">${r.exec.nome}</td>
                 <td class="num">${fmtBRLShort(r.liquido)}</td>
-                <td class="num" style="color:var(--text-muted);">${fmtBRLShort(r.metaLiquido)}</td>
-                <td class="num"><span class="kpi-pill pill-${st}">${fmtPct(r.pctMeta,1)}</span></td>
+                <td class="num" style="color:var(--text-muted);">${r.semMeta ? '—' : fmtBRLShort(r.metaLiquido)}</td>
+                <td class="num">${r.semMeta ? '<span style="color:var(--text-faint);">—</span>' : `<span class="kpi-pill pill-${st}">${fmtPct(r.pctMeta,1)}</span>`}</td>
                 <td class="num">${fmtBRLShort(r.pipelineQuente)}</td>
               </tr>`;
             }).join('')}
