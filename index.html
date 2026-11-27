@@ -1550,12 +1550,10 @@ function renderAgencias(stats){
    13. RENDER — OVERVIEW EXTRAS (ranking + top praças)
    ============================================================ */
 // Quem aparece no ranking e no ticket médio: os executivos (com meta) + Sandro, Marcelo e
-// "Sandro + Marcelo" (sem meta), estes só quando têm dados no período. Ordenado por faturado.
+// "Sandro + Marcelo" (sem meta). Todos aparecem sempre, mesmo com R$ 0 no período. Ordenado por faturado.
 function linhasDeRanking(f){
   const comMeta = EXECUTIVOS_RANKING.map(e=>({exec:e, ...computeStats(e.slug, f)}));
-  const semMeta = EXEC_RANKING_SEM_META
-    .map(e=>({exec:e, semMeta:true, ...computeStats(e.slug, f)}))
-    .filter(r=>r.fat.length + r.pipe.length > 0);
+  const semMeta = EXEC_RANKING_SEM_META.map(e=>({exec:e, semMeta:true, ...computeStats(e.slug, f)}));
   return comMeta.concat(semMeta).sort((a,b)=>b.liquido-a.liquido);
 }
 
