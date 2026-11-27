@@ -623,6 +623,7 @@ function normMes(v){ return v ? (MESES_MAP[String(v).trim().toUpperCase()] || nu
 const EXECUTIVOS = [
   {nome:'Débora', slug:'debora'},
   {nome:'Duane', slug:'duane'},
+  {nome:'Carol Bianchi', slug:'carol-bianchi'},
   {nome:'Fábio', slug:'fabio'},
   {nome:'Edison', slug:'edison'},
   {nome:'Haydée', slug:'haydee'},
@@ -630,9 +631,9 @@ const EXECUTIVOS = [
 ];
 // Quem aparece nos totais da empresa mas NÃO tem página própria (de propósito ficam fora
 // de EXECUTIVOS, que é a lista de páginas/menu/login): slug -> nome de exibição.
-const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'carol-bianchi':'Carol Bianchi', 'marcelo':'Marcelo Pereira', 'sandro-marcelo':'Sandro + Marcelo' };
+const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'marcelo':'Marcelo Pereira', 'sandro-marcelo':'Sandro + Marcelo' };
 // Quem não tem página, mas APARECE no ranking, no ticket médio e no filtro de executivo do pipeline.
-const EXEC_SEM_PAGINA_NO_RANKING = [ {nome:'Carol Bianchi', slug:'carol-bianchi'} ];
+const EXEC_SEM_PAGINA_NO_RANKING = [];   // (vazio por enquanto; quem entrar aqui aparece no ranking sem ter página)
 const EXECUTIVOS_RANKING = EXECUTIVOS.concat(EXEC_SEM_PAGINA_NO_RANKING);
 // Só no filtro de executivo do pipeline (não entram no ranking nem no ticket médio):
 // Entram no RANKING (tabela da visão geral), mas sem página e sem meta: aparecem só quando têm
@@ -650,7 +651,7 @@ const EXEC_NORM = {
   'EDISON':'edison',
   'HAYDEE':'haydee', 'HAYDÉE':'haydee',
   'JANAINA':'janaina', 'JANAÍNA':'janaina',
-  // Babila, Carol Bianchi e Sandro entram nos totais da empresa (Overview/Financeiro), mas
+  // Babila e Sandro entram nos totais da empresa (Overview/Financeiro), mas
   // de propósito NÃO têm entrada em EXECUTIVOS — sem página, sem ranking individual.
   'BABILA':'babila',
   'SANDRO':'sandro', 'SANDRO MORETTI':'sandro',
@@ -727,6 +728,7 @@ const REAL_MES = now_.getMonth()+1;
 const USERS = [
   { nome:'Débora',        senha:'Debora1*',  role:'exec',    execSlug:'debora' },
   { nome:'Duane',         senha:'Dprefat2026',   role:'exec',    execSlug:'duane' },
+  { nome:'Carol Bianchi', senha:'Carol2026',   role:'exec',    execSlug:'carol-bianchi' },
   { nome:'Fábio',         senha:'Fab692301!',   role:'exec',    execSlug:'fabio' },
   { nome:'Edison',        senha:'Mude#2026',  role:'exec',    execSlug:'edison' },
   { nome:'Haydée',        senha:'GiBe2304',  role:'exec',    execSlug:'haydee' },
