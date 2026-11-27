@@ -588,12 +588,15 @@ async function fetchMetaViaAppsScript(){
 }
 let META_FALLBACK_USADO = false;   // true = Apps Script falhou e a Meta veio da planilha antiga
 let META_FALLBACK_MOTIVO = '';
+let META_ULTIMO_OK = 0;            // quando o Apps Script respondeu bem pela última vez
 async function fetchMetaTable(){
   META_FALLBACK_USADO = false; META_FALLBACK_MOTIVO = '';
   if(META_APPSCRIPT_URL){
     try{
-      return await fetchMetaViaAppsScript();
+      const t = await fetchMetaViaAppsScript(); META_ULTIMO_OK = Date.now(); return t;
     } catch(err){
+      // falha passageira (rede, limite do Google): mantém a última Meta boa por até 5 minutos, sem aviso
+      if(metaCache.tabela && (Date.now()-META_ULTIMO_OK) < 300000) return metaCache.tabela;
       console.warn('Falha ao buscar Meta via Apps Script, usando o link público como reserva:', err);
       META_FALLBACK_USADO = true;
       META_FALLBACK_MOTIVO = String((err && err.message) || err);
@@ -754,7 +757,7 @@ let ANO_PADRAO = REAL_ANO;      // ano padrão (calculado dos dados): o ano corr
 let ANO_DOMINANTE = REAL_ANO;   // ano EM FOCO agora — definido pelo filtro de período em getFilters()
 let ANOS_DISPONIVEIS = [];      // anos que existem na planilha (mais novo primeiro)
 
-const DATA_STATE = { loading:true, error:null, loaded:false };
+const DATA_STATE = { loading:true, error:null, loaded:false, erroDeRede:false };
 
 function semAcento(t){ return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
 // Formato: tira espaços "invisíveis" (inclusive o não separável, que o Sheets mistura quando se
@@ -891,49 +894,80 @@ function parseMetaTable(table){
   });
 }
 
+// ── Atualização automática ──
+const POLL_MS = 10000;               // a cada 10 s o dashboard confere a planilha, sem nenhuma tela de carregamento
+const META_INTERVALO_MS = 60000;     // a Meta muda raramente: é relida no máximo 1x por minuto
 let pollTimer = null;
 let syncInFlight = false;
+let ultimaAssinatura = '';           // "impressão digital" dos dados: se não mudou, nada é reprocessado nem redesenhado
+let metaCache = { tabela:null, quando:0 };
+let falhasSeguidas = 0;
+function assinatura(obj){
+  const t = JSON.stringify(obj); let h = 5381;
+  for(let i=0;i<t.length;i++){ h = (((h<<5)+h) + t.charCodeAt(i)) | 0; }
+  return t.length + ':' + h;
+}
 async function loadRealData(opts){
   if(syncInFlight) return;
   syncInFlight = true;
-  const silent = !!(opts && opts.silent);
+  const silent = !!(opts && opts.silent), forcar = !!(opts && opts.forcar), erroVisivel = !!(opts && opts.erroVisivel);
   if(!silent){ DATA_STATE.loading = true; DATA_STATE.error = null; updateLoadingUI(); }
+  let redesenhar = true;
   try{
+    const precisaMeta = forcar || !metaCache.tabela || (Date.now() - metaCache.quando) >= META_INTERVALO_MS;
     const [tableDados, tableMeta] = await Promise.all([
       fetchGvizTable(GID_DADOS),
-      fetchMetaTable(),
+      precisaMeta ? fetchMetaTable() : Promise.resolve(metaCache.tabela),
     ]);
-    // zera antes de reprocessar, senão uma sincronização em segundo plano
-    // simplesmente somaria os registros novos aos antigos (duplicando tudo).
-    faturamento.length = 0; metas.length = 0; pipeline.length = 0;
-    PRACAS_ENCONTRADAS = {}; AGENCIAS_ENCONTRADAS = new Set(); FORMATOS_ENCONTRADOS = new Set();
-    parseDadosTable(tableDados);
-    parseMetaTable(tableMeta);
-    const setAnos = new Set();
-    faturamento.forEach(r=>setAnos.add(r.ano));
-    pipeline.forEach(r=>setAnos.add(r.ano));
-    metas.forEach(r=>setAnos.add(r.ano));
-    ANOS_DISPONIVEIS = Array.from(setAnos).map(Number).filter(Boolean).sort((a,b)=>b-a);
-    DATA_STATE.loaded = true;
-    DATA_STATE.error = null;
-    if(faturamento.length===0 && pipeline.length===0){
-      DATA_STATE.error = new Error('A aba Dados respondeu, mas nenhuma linha válida foi encontrada (confira o cabeçalho da linha 1 e se ANO/MÊS/EXECUTIVO estão preenchidos).');
+    if(precisaMeta) metaCache = { tabela:tableMeta, quando:Date.now() };
+    falhasSeguidas = 0;
+    const sig = assinatura([tableDados, tableMeta]);
+    if(silent && DATA_STATE.loaded && sig === ultimaAssinatura){
+      // nada mudou na planilha: não reprocessa nem redesenha (nenhuma piscada)
+      redesenhar = false;
+      if(DATA_STATE.erroDeRede){ DATA_STATE.error = null; DATA_STATE.erroDeRede = false; redesenhar = true; }
+    } else {
+      ultimaAssinatura = sig;
+      // zera antes de reprocessar, senão uma sincronização em segundo plano
+      // simplesmente somaria os registros novos aos antigos (duplicando tudo).
+      faturamento.length = 0; metas.length = 0; pipeline.length = 0;
+      PRACAS_ENCONTRADAS = {}; AGENCIAS_ENCONTRADAS = new Set(); FORMATOS_ENCONTRADOS = new Set();
+      parseDadosTable(tableDados);
+      parseMetaTable(tableMeta);
+      const setAnos = new Set();
+      faturamento.forEach(r=>setAnos.add(r.ano));
+      pipeline.forEach(r=>setAnos.add(r.ano));
+      metas.forEach(r=>setAnos.add(r.ano));
+      ANOS_DISPONIVEIS = Array.from(setAnos).map(Number).filter(Boolean).sort((a,b)=>b-a);
+      DATA_STATE.loaded = true;
+      DATA_STATE.error = null;
+      DATA_STATE.erroDeRede = false;
+      if(faturamento.length===0 && pipeline.length===0){
+        DATA_STATE.error = new Error('A aba Dados respondeu, mas nenhuma linha válida foi encontrada (confira o cabeçalho da linha 1 e se ANO/MÊS/EXECUTIVO estão preenchidos).');
+      }
     }
     const utEl = document.getElementById('update-time');
     if(utEl) utEl.textContent = 'Sincronizado em ' + new Date().toLocaleString('pt-BR');
   } catch(err){
+    falhasSeguidas++;
     console.error('Falha ao carregar a planilha:', err);
-    DATA_STATE.error = err;
+    // Numa atualização automática, uma falha passageira não pode piscar aviso nenhum: os dados atuais
+    // continuam na tela. Só avisa se a falha persistir (3 tentativas seguidas) ou se alguém clicou em Atualizar.
+    if(!silent || erroVisivel || falhasSeguidas >= 3 || !DATA_STATE.loaded){ DATA_STATE.error = err; DATA_STATE.erroDeRede = true; }
+    else redesenhar = false;
   } finally {
     syncInFlight = false;
     DATA_STATE.loading = false;
     updateLoadingUI();
-    populateFilterOptions();
-    if(currentUser) render();
+    if(redesenhar){
+      populateFilterOptions();
+      if(currentUser) render();
+    }
     if(!pollTimer){
-      // sincronização silenciosa em segundo plano: qualquer edição na planilha
-      // aparece no dashboard sem precisar recarregar a página nem clicar em nada.
-      pollTimer = setInterval(()=>loadRealData({silent:true}), 30000);
+      // sincronização silenciosa em segundo plano: qualquer edição na planilha aparece no dashboard
+      // sem recarregar a página nem clicar em nada. Com a aba escondida não consulta; ao voltar, atualiza na hora.
+      pollTimer = setInterval(()=>{ if(!document.hidden) loadRealData({silent:true}); }, POLL_MS);
+      document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) loadRealData({silent:true}); });
     }
   }
 }
@@ -1922,7 +1956,7 @@ function exportExcel(){
 document.getElementById('btn-refresh').addEventListener('click', function(){
   const icon = document.getElementById('refresh-icon');
   icon.style.animation = 'spin 0.8s linear infinite';
-  loadRealData().finally(()=>{ icon.style.animation = ''; });
+  loadRealData({silent:true, forcar:true, erroVisivel:true}).finally(()=>{ icon.style.animation = ''; });
 });
 document.getElementById('btn-export-excel').addEventListener('click', exportExcel);
 document.getElementById('btn-export-pdf').addEventListener('click', ()=>{ window.print(); });
