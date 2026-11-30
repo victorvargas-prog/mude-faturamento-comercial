@@ -635,17 +635,17 @@ const EXECUTIVOS = [
 ];
 // Quem aparece nos totais da empresa mas NÃO tem página própria (de propósito ficam fora
 // de EXECUTIVOS, que é a lista de páginas/menu/login): slug -> nome de exibição.
-const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'marcelo':'Marcelo Pereira', 'sandro-marcelo':'Sandro + Marcelo' };
+const EXEC_SEM_PAGINA = { 'sandro':'Sandro', 'babila':'Babila', 'marcelo':'Marcelo Pereira', 'sem-executivo':'Sem Executivo' };
 // Quem não tem página, mas APARECE no ranking, no ticket médio e no filtro de executivo do pipeline.
 const EXEC_SEM_PAGINA_NO_RANKING = [];   // (vazio por enquanto; quem entrar aqui aparece no ranking sem ter página)
 const EXECUTIVOS_RANKING = EXECUTIVOS.concat(EXEC_SEM_PAGINA_NO_RANKING);
 // Só no filtro de executivo do pipeline (não entram no ranking nem no ticket médio):
 // Entram no RANKING (tabela da visão geral), mas sem página e sem meta: aparecem só quando têm
-// dados no período. "Sandro + Marcelo" = linhas da planilha sem executivo.
-const EXEC_RANKING_SEM_META = [ {nome:'Sandro', slug:'sandro'}, {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sandro + Marcelo', slug:'sandro-marcelo'} ];
-const EXEC_SO_NO_FILTRO = [ {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sandro', slug:'sandro'}, {nome:'Sem executivo (Sandro + Marcelo)', slug:'sandro-marcelo'} ];
-// Linhas com a coluna EXECUTIVO em branco ficam com este responsável (Sandro + Marcelo, juntos).
-const EXEC_PADRAO = 'sandro-marcelo';
+// dados no período. (as linhas da planilha sem executivo contam só nos totais da empresa: não têm linha própria aqui).
+const EXEC_RANKING_SEM_META = [ {nome:'Sandro', slug:'sandro'}, {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sem Executivo', slug:'sem-executivo'} ];
+const EXEC_SO_NO_FILTRO = [ {nome:'Marcelo Pereira', slug:'marcelo'}, {nome:'Sandro', slug:'sandro'}, {nome:'Sem Executivo', slug:'sem-executivo'} ];
+// Linhas com a coluna EXECUTIVO em branco ficam como "Sem Executivo" (contam só nos totais da empresa).
+const EXEC_PADRAO = 'sem-executivo';
 const EXEC_NORM = {
   'DEBORA':'debora', 'DÉBORA':'debora',
   'DUANE':'duane',
@@ -803,7 +803,7 @@ function parseDadosTable(table){
     const mes = normMes(cellVal(row,1));
     const execBruto = cellVal(row,2);
     let exec = normExec(execBruto);
-    if(!exec && String(execBruto===null||execBruto===undefined?'':execBruto).trim()==='') exec = EXEC_PADRAO;   // sem executivo -> Sandro + Marcelo
+    if(!exec && String(execBruto===null||execBruto===undefined?'':execBruto).trim()==='') exec = EXEC_PADRAO;   // sem executivo -> "Sem Executivo"
     const cliente = (cellVal(row,3)||'').toString().trim();
     const agencia = normAgencia(cellVal(row,4));
     const broker = (cellVal(row,5)||'').toString().trim();
@@ -1511,8 +1511,7 @@ function applyPipelineFilters(rows, showExecutivo){
   const execFilterSel = document.getElementById('pipeline-exec-filter');
   if(showExecutivo && execFilterSel.value!=='todos'){
     const v = execFilterSel.value;
-    // as linhas "sem executivo" são do Sandro + Marcelo: aparecem ao filtrar por qualquer um dos dois
-    rows = rows.filter(p=>p.exec===v || (p.exec==='sandro-marcelo' && (v==='sandro' || v==='marcelo')));
+    rows = rows.filter(p=>p.exec===v);
   }
   const estagioFiltro = document.getElementById('pipeline-estagio-filter').value;
   if(estagioFiltro!=='todos') rows = rows.filter(p=>p.estagio===estagioFiltro);
@@ -1587,7 +1586,7 @@ function renderAgencias(stats){
    13. RENDER — OVERVIEW EXTRAS (ranking + top praças)
    ============================================================ */
 // Quem aparece no ranking e no ticket médio: os executivos (com meta) + Sandro, Marcelo e
-// "Sandro + Marcelo" (sem meta). Todos aparecem sempre, mesmo com R$ 0 no período. Ordenado por faturado.
+// (sem meta). Todos aparecem sempre, mesmo com R$ 0 no período. Ordenado por faturado.
 function linhasDeRanking(f){
   const comMeta = EXECUTIVOS_RANKING.map(e=>({exec:e, ...computeStats(e.slug, f)}));
   const semMeta = EXEC_RANKING_SEM_META.map(e=>({exec:e, semMeta:true, ...computeStats(e.slug, f)}));
